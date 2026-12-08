@@ -12,6 +12,7 @@ from dns2bgp_resolver.container import AppContainer
 from dns2bgp_resolver.interfaces.telegram.auth import allowed
 from dns2bgp_resolver.interfaces.telegram.handlers import (
     auto,
+    control,
     import_file,
     lists,
     manual,
@@ -58,6 +59,7 @@ async def run_telegram_bot(container: AppContainer) -> None:
 
     dp.include_router(menu.router)
     dp.include_router(status.router)
+    dp.include_router(control.router)
     dp.include_router(manual.router)
     dp.include_router(auto.router)
     dp.include_router(prefixes.router)

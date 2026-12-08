@@ -28,7 +28,97 @@ def main_menu() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="⚙️ Настройки", callback_data="m:settings"),
                 InlineKeyboardButton(text="📊 Статус", callback_data="m:status"),
             ],
-            [InlineKeyboardButton(text="🔄 Resolve manual", callback_data="m:resolve")],
+            [
+                InlineKeyboardButton(text="🎛 Сеть", callback_data="m:control"),
+                InlineKeyboardButton(text="🔄 Resolve manual", callback_data="m:resolve"),
+            ],
+        ]
+    )
+
+
+def control_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📡 Снимок", callback_data="c:snap"),
+                InlineKeyboardButton(text="🔄", callback_data="c:snap:r"),
+            ],
+            [
+                InlineKeyboardButton(text="Steer", callback_data="c:steer"),
+                InlineKeyboardButton(text="Transport", callback_data="c:tr"),
+                InlineKeyboardButton(text="WAN", callback_data="c:wan"),
+            ],
+            [InlineKeyboardButton(text="◀ Назад", callback_data="m:main")],
+        ]
+    )
+
+
+def control_steer_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="auto (hash)", callback_data="c:steer:auto"),
+                InlineKeyboardButton(text="main", callback_data="c:steer:main"),
+                InlineKeyboardButton(text="backup", callback_data="c:steer:backup"),
+            ],
+            [
+                InlineKeyboardButton(text="📋 status", callback_data="c:steer:status"),
+                InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
+            ],
+        ]
+    )
+
+
+def control_wan_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="auto (jhash)", callback_data="c:wan:auto"),
+                InlineKeyboardButton(text="ppp0", callback_data="c:wan:ppp0"),
+                InlineKeyboardButton(text="wan1", callback_data="c:wan:wan1"),
+            ],
+            [
+                InlineKeyboardButton(text="📋 status", callback_data="c:wan:status"),
+                InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
+            ],
+        ]
+    )
+
+
+def control_transport_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="both →", callback_data="noop")],
+            [
+                InlineKeyboardButton(text="hy2+wg", callback_data="c:tr:both:hy2-wg"),
+                InlineKeyboardButton(text="hy2+socks", callback_data="c:tr:both:hy2-socks"),
+                InlineKeyboardButton(
+                    text="xhttp+socks", callback_data="c:tr:both:xhttp-socks"
+                ),
+            ],
+            [InlineKeyboardButton(text="main →", callback_data="noop")],
+            [
+                InlineKeyboardButton(text="hy2+wg", callback_data="c:tr:main:hy2-wg"),
+                InlineKeyboardButton(text="hy2+socks", callback_data="c:tr:main:hy2-socks"),
+                InlineKeyboardButton(
+                    text="xhttp+socks", callback_data="c:tr:main:xhttp-socks"
+                ),
+            ],
+            [InlineKeyboardButton(text="backup →", callback_data="noop")],
+            [
+                InlineKeyboardButton(text="hy2+wg", callback_data="c:tr:backup:hy2-wg"),
+                InlineKeyboardButton(
+                    text="hy2+socks", callback_data="c:tr:backup:hy2-socks"
+                ),
+                InlineKeyboardButton(
+                    text="xhttp+socks", callback_data="c:tr:backup:xhttp-socks"
+                ),
+            ],
+            [
+                InlineKeyboardButton(text="auto", callback_data="c:tr:auto"),
+                InlineKeyboardButton(text="📋 status", callback_data="c:tr:status"),
+                InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
+            ],
         ]
     )
 
