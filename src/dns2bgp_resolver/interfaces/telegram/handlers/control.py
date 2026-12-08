@@ -12,7 +12,6 @@ from dns2bgp_resolver.infrastructure.network_control import NetworkControlAdapte
 from dns2bgp_resolver.infrastructure.network_control.adapter import SnapshotFields
 from dns2bgp_resolver.interfaces.telegram.auth import allowed
 from dns2bgp_resolver.interfaces.telegram.keyboards import (
-    control_datapath_menu,
     control_menu,
     control_socks_menu,
     control_steer_menu,
@@ -172,7 +171,8 @@ async def cb_tr_menu(
     if callback.message:
         await ui.edit(
             callback.message,
-            f"Transport hy2 | xhttp (✓ = текущий)\n{fields.raw}",
+            "Transport: <code>auto</code> (hy2 pref) / <code>hy2</code> / "
+            f"<code>xhttp</code>\n{fields.raw}",
             reply_markup=control_transport_menu(
                 main_mode=fields.main_transport,
                 backup_mode=fields.backup_transport,
@@ -224,7 +224,9 @@ async def cb_wg_menu(
     if callback.message:
         await ui.edit(
             callback.message,
-            f"WireGuard datapath (on ↔ off)\n{fields.raw}",
+            "WG: <code>auto</code> (wg pref) / <code>wg</code> / <code>socks</code>\n"
+            "В auto вотчер сначала уводит в socks, затем меняет Transport.\n"
+            f"{fields.raw}",
             reply_markup=control_wg_menu(wg=fields.wg),
             parse_mode=_HTML,
         )
@@ -239,10 +241,10 @@ async def cb_wg_action(
         await callback.answer("Access denied.", show_alert=True)
         return
     mode = (callback.data or "").split(":")[-1]
-    if mode not in {"on", "off", "status"}:
+    if mode not in {"auto", "wg", "socks", "on", "off", "status"}:
         await callback.answer("Bad WG callback", show_alert=True)
         return
-    if mode in {"on", "off"}:
+    if mode in {"wg", "socks", "on", "off"}:
         await callback.answer("Переключаю WG…")
     result = await _adapter().wg(mode)
     try:
@@ -257,7 +259,7 @@ async def cb_wg_action(
             )
     except Exception:  # noqa: BLE001
         pass
-    if mode == "status":
+    if mode in {"status", "auto"}:
         await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
 
 
@@ -272,7 +274,8 @@ async def cb_socks_menu(
     if callback.message:
         await ui.edit(
             callback.message,
-            f"SOCKS pin (exit сейчас: <code>{_esc(fields.socks_active)}</code>)\n{fields.raw}",
+            "SOCKS pin — какой xray exit (не путать с осью WG).\n"
+            f"Сейчас: <code>{_esc(fields.socks_active)}</code>\n{fields.raw}",
             reply_markup=control_socks_menu(pin=fields.socks_pin),
             parse_mode=_HTML,
         )
@@ -293,52 +296,8 @@ async def cb_socks_action(
     if callback.message:
         await ui.edit(
             callback.message,
-            f"SOCKS → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
+            f"SOCKS pin → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
             reply_markup=control_socks_menu(pin=fields.socks_pin),
             parse_mode=_HTML,
         )
     await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
-
-
-@router.callback_query(F.data == "c:dp")
-async def cb_dp_menu(
-    callback: CallbackQuery, container: AppContainer, ui: BotUi
-) -> None:
-    if _deny(callback, container):
-        await callback.answer("Access denied.", show_alert=True)
-        return
-    fields = await _fields()
-    if callback.message:
-        await ui.edit(
-            callback.message,
-            "Datapath censored: WG <code>censor0</code> ↔ SOCKS <code>tun0</code>\n"
-            f"{fields.raw}",
-            reply_markup=control_datapath_menu(datapath=fields.datapath),
-            parse_mode=_HTML,
-        )
-    await callback.answer()
-
-
-@router.callback_query(F.data.startswith("c:dp:"))
-async def cb_dp_action(
-    callback: CallbackQuery, container: AppContainer, ui: BotUi
-) -> None:
-    if _deny(callback, container):
-        await callback.answer("Access denied.", show_alert=True)
-        return
-    mode = (callback.data or "").split(":")[-1]
-    await callback.answer("Переключаю datapath…")
-    result = await _adapter().datapath(mode)
-    # cutover/rollback may restart dns2bgp; best-effort refresh
-    try:
-        fields = await _fields()
-        detail = _esc(result.output if result.ok else f"Error: {result.error}")
-        if callback.message:
-            await ui.edit(
-                callback.message,
-                f"Datapath → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
-                reply_markup=control_datapath_menu(datapath=fields.datapath),
-                parse_mode=_HTML,
-            )
-    except Exception:  # noqa: BLE001
-        pass

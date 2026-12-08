@@ -124,12 +124,14 @@ class NetworkControlAdapter:
             main_t, backup_t = m.group(1), m.group(2)
 
         wg = "?"
-        m = re.search(r"WG:\s*(\S+)", plain, re.IGNORECASE)
+        m = re.search(r"WG:\s*([^·\n]+)", plain, re.IGNORECASE)
         if m:
-            wg = m.group(1).lower()
+            wg = m.group(1).strip().lower()
 
         socks_active, socks_pin = "?", "none"
-        m = re.search(r"SOCKS:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE)
+        m = re.search(
+            r"SOCKS(?:\s+pin)?:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE
+        )
         if m:
             socks_active, socks_pin = m.group(1), m.group(2)
 
@@ -178,7 +180,10 @@ class NetworkControlAdapter:
         return await self._run(self._transport, canonical)
 
     async def wg(self, mode: str) -> NetworkControlResult:
-        if mode not in {"status", "on", "off"}:
+        # Canonical: auto|wg|socks; legacy on/off kept.
+        aliases = {"on": "wg", "off": "socks"}
+        mode = aliases.get(mode, mode)
+        if mode not in {"status", "auto", "wg", "socks"}:
             return NetworkControlResult(ok=False, output="", error=f"bad wg {mode}")
         result = await self._run(self._wg, mode, timeout=self._datapath_timeout)
         if result.ok:
@@ -187,7 +192,7 @@ class NetworkControlAdapter:
         missing = "no such file" in err or "not found" in err
         if not missing:
             return result
-        dp_map = {"on": "wg", "off": "socks", "status": "status"}
+        dp_map = {"wg": "wg", "socks": "socks", "status": "status", "auto": "status"}
         return await self.datapath(dp_map[mode])
 
     async def socks(self, mode: str) -> NetworkControlResult:

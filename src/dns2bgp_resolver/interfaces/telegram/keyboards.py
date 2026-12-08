@@ -41,20 +41,20 @@ def main_menu() -> InlineKeyboardMarkup:
 def control_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Обновить", callback_data="c:snap:r")],
             [
-                InlineKeyboardButton(text="📡 Снимок", callback_data="c:snap"),
-                InlineKeyboardButton(text="🔄", callback_data="c:snap:r"),
+                InlineKeyboardButton(text="Transport", callback_data="c:tr"),
+                InlineKeyboardButton(text="WG", callback_data="c:wg"),
             ],
             [
                 InlineKeyboardButton(text="Steer", callback_data="c:steer"),
-                InlineKeyboardButton(text="Transport", callback_data="c:tr"),
                 InlineKeyboardButton(text="WAN", callback_data="c:wan"),
             ],
             [
-                InlineKeyboardButton(text="SOCKS", callback_data="c:socks"),
-                InlineKeyboardButton(text="WG", callback_data="c:wg"),
+                InlineKeyboardButton(
+                    text="SOCKS pin", callback_data="c:socks"
+                ),
             ],
-            [InlineKeyboardButton(text="Datapath", callback_data="c:dp")],
             [InlineKeyboardButton(text="◀ Назад", callback_data="m:main")],
         ]
     )
@@ -100,29 +100,42 @@ def _tr_btn(side: str, mode: str, current: str) -> InlineKeyboardButton:
     )
 
 
+def _transport_current(main_mode: str, backup_mode: str) -> str:
+    m = normalize_transport_mode(main_mode)
+    b = normalize_transport_mode(backup_mode)
+    if m == b and m in {"hy2", "xhttp"}:
+        return m
+    if m in {"hy2", "xhttp"} or b in {"hy2", "xhttp"}:
+        return f"{m}/{b}"
+    return "?"
+
+
 def control_transport_menu(
     *, main_mode: str = "?", backup_mode: str = "?"
 ) -> InlineKeyboardMarkup:
-    """Per-trunk transport hy2 | xhttp; auto hands control back to controller."""
-    modes = ("hy2", "xhttp")
-    main_disp = normalize_transport_mode(main_mode)
-    backup_disp = normalize_transport_mode(backup_mode)
+    """Global transport: auto (hy2 pref) | hy2 | xhttp."""
+    cur = _transport_current(main_mode, backup_mode)
+
+    def mark(label: str, key: str) -> str:
+        return f"✓ {label}" if cur == key else label
+
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=f"main · {main_disp}", callback_data="noop"
-                )
+                    text=mark("auto (hy2 pref)", "auto"),
+                    callback_data="c:tr:auto",
+                ),
             ],
-            [_tr_btn("main", m, main_mode) for m in modes],
             [
                 InlineKeyboardButton(
-                    text=f"backup · {backup_disp}", callback_data="noop"
-                )
+                    text=mark("hy2", "hy2"), callback_data="c:tr:both:hy2"
+                ),
+                InlineKeyboardButton(
+                    text=mark("xhttp", "xhttp"), callback_data="c:tr:both:xhttp"
+                ),
             ],
-            [_tr_btn("backup", m, backup_mode) for m in modes],
             [
-                InlineKeyboardButton(text="auto", callback_data="c:tr:auto"),
                 InlineKeyboardButton(text="📋 status", callback_data="c:tr:status"),
                 InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
             ],
@@ -130,17 +143,42 @@ def control_transport_menu(
     )
 
 
+def _wg_menu_key(wg: str) -> str:
+    """Map snapshot WG label → menu key auto|wg|socks."""
+    w = (wg or "?").lower()
+    if "auto" in w:
+        return "auto"
+    if w.startswith("wg") or w in {"on"}:
+        return "wg"
+    if "socks" in w or w in {"off"}:
+        return "socks"
+    if "≠" in w:
+        # pin≠effective — highlight effective side after ≠
+        return "wg" if w.endswith("wg") else "socks"
+    return w
+
+
 def control_wg_menu(*, wg: str = "?") -> InlineKeyboardMarkup:
-    wg_l = (wg or "?").lower()
+    cur = _wg_menu_key(wg)
 
     def mark(label: str, key: str) -> str:
-        return f"✓ {label}" if wg_l == key else label
+        return f"✓ {label}" if cur == key else label
 
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=mark("on", "on"), callback_data="c:wg:on"),
-                InlineKeyboardButton(text=mark("off", "off"), callback_data="c:wg:off"),
+                InlineKeyboardButton(
+                    text=mark("auto (wg pref)", "auto"),
+                    callback_data="c:wg:auto",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=mark("wg", "wg"), callback_data="c:wg:wg"
+                ),
+                InlineKeyboardButton(
+                    text=mark("socks", "socks"), callback_data="c:wg:socks"
+                ),
             ],
             [
                 InlineKeyboardButton(text="📋 status", callback_data="c:wg:status"),
