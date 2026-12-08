@@ -39,7 +39,7 @@ async def test_snapshot_fields_parses_transport_wg_datapath(monkeypatch) -> None
     raw = (
         "Transport: main=hy2 backup=hy2\n"
         "WG: wg (auto) · Datapath: censor0\n"
-        "Steer: hash · SOCKS pin: main/none\n"
+        "Side: main · SOCKS exit: main/none\n"
     )
 
     async def fake_snapshot() -> NetworkControlResult:
@@ -50,6 +50,7 @@ async def test_snapshot_fields_parses_transport_wg_datapath(monkeypatch) -> None
     assert fields.main_transport == "hy2"
     assert fields.backup_transport == "hy2"
     assert fields.wg == "wg (auto)"
+    assert fields.side == "main"
     assert fields.datapath == "censor0"
     assert fields.socks_active == "main"
     assert fields.socks_pin == "none"

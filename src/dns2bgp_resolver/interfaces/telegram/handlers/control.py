@@ -13,8 +13,7 @@ from dns2bgp_resolver.infrastructure.network_control.adapter import SnapshotFiel
 from dns2bgp_resolver.interfaces.telegram.auth import allowed
 from dns2bgp_resolver.interfaces.telegram.keyboards import (
     control_menu,
-    control_socks_menu,
-    control_steer_menu,
+    control_side_menu,
     control_transport_menu,
     control_wan_menu,
     control_wg_menu,
@@ -82,8 +81,8 @@ async def cb_snap(
     await callback.answer(toast)
 
 
-@router.callback_query(F.data == "c:steer")
-async def cb_steer_menu(
+@router.callback_query(F.data.in_({"c:side", "c:steer", "c:socks"}))
+async def cb_side_menu(
     callback: CallbackQuery, container: AppContainer, ui: BotUi
 ) -> None:
     if _deny(callback, container):
@@ -93,29 +92,58 @@ async def cb_steer_menu(
     if callback.message:
         await ui.edit(
             callback.message,
-            f"Steer / trunk prefer\n{fields.raw}",
-            reply_markup=control_steer_menu(),
+            "Side — main/backup для WG steer и SOCKS exit вместе.\n"
+            f"{fields.raw}",
+            reply_markup=control_side_menu(side=fields.side),
             parse_mode=_HTML,
         )
     await callback.answer()
 
 
-@router.callback_query(F.data.startswith("c:steer:"))
-async def cb_steer_action(
+@router.callback_query(F.data.startswith("c:side:"))
+async def cb_side_action(
     callback: CallbackQuery, container: AppContainer, ui: BotUi
 ) -> None:
     if _deny(callback, container):
         await callback.answer("Access denied.", show_alert=True)
         return
     mode = (callback.data or "").split(":")[-1]
-    result = await _adapter().steer(mode)
+    if mode not in {"status", "auto", "main", "backup"}:
+        await callback.answer("Bad Side callback", show_alert=True)
+        return
+    result = await _adapter().side(mode)
     fields = await _fields()
     detail = _esc(result.output if result.ok else f"Error: {result.error}")
     if callback.message:
         await ui.edit(
             callback.message,
-            f"Steer → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
-            reply_markup=control_steer_menu(),
+            f"Side → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
+            reply_markup=control_side_menu(side=fields.side),
+            parse_mode=_HTML,
+        )
+    await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
+
+
+@router.callback_query(F.data.startswith("c:steer:") | F.data.startswith("c:socks:"))
+async def cb_side_legacy(
+    callback: CallbackQuery, container: AppContainer, ui: BotUi
+) -> None:
+    """Old Steer / SOCKS pin buttons → Side."""
+    if _deny(callback, container):
+        await callback.answer("Access denied.", show_alert=True)
+        return
+    mode = (callback.data or "").split(":")[-1]
+    if mode not in {"status", "auto", "main", "backup"}:
+        await callback.answer("Bad callback", show_alert=True)
+        return
+    result = await _adapter().side(mode)
+    fields = await _fields()
+    detail = _esc(result.output if result.ok else f"Error: {result.error}")
+    if callback.message:
+        await ui.edit(
+            callback.message,
+            f"Side → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
+            reply_markup=control_side_menu(side=fields.side),
             parse_mode=_HTML,
         )
     await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
@@ -263,41 +291,3 @@ async def cb_wg_action(
         await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
 
 
-@router.callback_query(F.data == "c:socks")
-async def cb_socks_menu(
-    callback: CallbackQuery, container: AppContainer, ui: BotUi
-) -> None:
-    if _deny(callback, container):
-        await callback.answer("Access denied.", show_alert=True)
-        return
-    fields = await _fields()
-    if callback.message:
-        await ui.edit(
-            callback.message,
-            "SOCKS pin — какой xray exit (не путать с осью WG).\n"
-            f"Сейчас: <code>{_esc(fields.socks_active)}</code>\n{fields.raw}",
-            reply_markup=control_socks_menu(pin=fields.socks_pin),
-            parse_mode=_HTML,
-        )
-    await callback.answer()
-
-
-@router.callback_query(F.data.startswith("c:socks:"))
-async def cb_socks_action(
-    callback: CallbackQuery, container: AppContainer, ui: BotUi
-) -> None:
-    if _deny(callback, container):
-        await callback.answer("Access denied.", show_alert=True)
-        return
-    mode = (callback.data or "").split(":")[-1]
-    result = await _adapter().socks(mode)
-    fields = await _fields()
-    detail = _esc(result.output if result.ok else f"Error: {result.error}")
-    if callback.message:
-        await ui.edit(
-            callback.message,
-            f"SOCKS pin → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
-            reply_markup=control_socks_menu(pin=fields.socks_pin),
-            parse_mode=_HTML,
-        )
-    await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)

@@ -38,6 +38,7 @@ class SnapshotFields:
     main_transport: str = "?"
     backup_transport: str = "?"
     wg: str = "?"
+    side: str = "?"
     socks_active: str = "?"
     socks_pin: str = "none"
     datapath: str = "?"
@@ -54,6 +55,7 @@ class NetworkControlAdapter:
         wan_script: str = "/opt/scripts/net-control-wan.sh",
         transport_script: str = "/opt/scripts/trunk-transport.sh",
         socks_script: str = "/opt/scripts/net-control-socks.sh",
+        side_script: str = "/opt/scripts/net-control-side.sh",
         wg_script: str = "/opt/scripts/net-control-wg.sh",
         datapath_script: str = "/opt/scripts/net-control-datapath.sh",
         snapshot_script: str = "/usr/local/sbin/notify-net-snapshot.sh",
@@ -65,6 +67,7 @@ class NetworkControlAdapter:
         self._wan = wan_script
         self._transport = transport_script
         self._socks = socks_script
+        self._side = side_script
         self._wg = wg_script
         self._datapath = datapath_script
         self._snapshot = snapshot_script
@@ -128,9 +131,14 @@ class NetworkControlAdapter:
         if m:
             wg = m.group(1).strip().lower()
 
+        side = "?"
+        m = re.search(r"Side:\s*([^·\n]+)", plain, re.IGNORECASE)
+        if m:
+            side = m.group(1).strip().lower()
+
         socks_active, socks_pin = "?", "none"
         m = re.search(
-            r"SOCKS(?:\s+pin)?:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE
+            r"SOCKS(?:\s+pin|\s+exit)?:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE
         )
         if m:
             socks_active, socks_pin = m.group(1), m.group(2)
@@ -140,15 +148,38 @@ class NetworkControlAdapter:
         if m:
             datapath = m.group(1)
 
+        if side == "?" and socks_pin in {"auto", "main", "backup", "none"}:
+            # Older snapshot without Side:
+            side = socks_pin if socks_pin != "none" else "?"
+
         return SnapshotFields(
             raw=raw,
             main_transport=main_t,
             backup_transport=backup_t,
             wg=wg,
+            side=side,
             socks_active=socks_active,
             socks_pin=socks_pin,
             datapath=datapath,
         )
+
+    async def side(self, mode: str) -> NetworkControlResult:
+        if mode not in {"status", "auto", "main", "backup"}:
+            return NetworkControlResult(ok=False, output="", error=f"bad side {mode}")
+        result = await self._run(self._side, mode)
+        if result.ok:
+            return result
+        err = (result.error or "").lower()
+        missing = "no such file" in err or "not found" in err
+        if not missing:
+            return result
+        # Fallback: apply steer then socks separately
+        a = await self.steer(mode)
+        b = await self.socks(mode)
+        ok = a.ok and b.ok
+        out = "\n".join(x for x in (a.output, b.output) if x)
+        err_o = None if ok else (a.error or b.error)
+        return NetworkControlResult(ok=ok, output=out or "OK", error=err_o)
 
     async def steer(self, mode: str) -> NetworkControlResult:
         if mode not in {"status", "auto", "main", "backup"}:

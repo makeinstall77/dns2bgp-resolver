@@ -47,33 +47,51 @@ def control_menu() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="WG", callback_data="c:wg"),
             ],
             [
-                InlineKeyboardButton(text="Steer", callback_data="c:steer"),
+                InlineKeyboardButton(text="Side", callback_data="c:side"),
                 InlineKeyboardButton(text="WAN", callback_data="c:wan"),
-            ],
-            [
-                InlineKeyboardButton(
-                    text="SOCKS pin", callback_data="c:socks"
-                ),
             ],
             [InlineKeyboardButton(text="◀ Назад", callback_data="m:main")],
         ]
     )
 
 
-def control_steer_menu() -> InlineKeyboardMarkup:
+def control_side_menu(*, side: str = "?") -> InlineKeyboardMarkup:
+    """Unified trunk side: WG steer + SOCKS pin."""
+    s = (side or "?").lower()
+    if s.startswith("auto"):
+        cur = "auto"
+    elif s in {"main", "backup"}:
+        cur = s
+    else:
+        cur = s
+
+    def mark(label: str, key: str) -> str:
+        return f"✓ {label}" if cur == key else label
+
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="auto (hash)", callback_data="c:steer:auto"),
-                InlineKeyboardButton(text="main", callback_data="c:steer:main"),
-                InlineKeyboardButton(text="backup", callback_data="c:steer:backup"),
+                InlineKeyboardButton(
+                    text=mark("auto", "auto"), callback_data="c:side:auto"
+                ),
+                InlineKeyboardButton(
+                    text=mark("main", "main"), callback_data="c:side:main"
+                ),
+                InlineKeyboardButton(
+                    text=mark("backup", "backup"), callback_data="c:side:backup"
+                ),
             ],
             [
-                InlineKeyboardButton(text="📋 status", callback_data="c:steer:status"),
+                InlineKeyboardButton(text="📋 status", callback_data="c:side:status"),
                 InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
             ],
         ]
     )
+
+
+def control_steer_menu() -> InlineKeyboardMarkup:
+    """Legacy alias → Side menu."""
+    return control_side_menu()
 
 
 def control_wan_menu() -> InlineKeyboardMarkup:
