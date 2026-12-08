@@ -127,30 +127,51 @@ class NetworkControlAdapter:
             main_t, backup_t = m.group(1), m.group(2)
 
         wg = "?"
-        m = re.search(r"WG:\s*([^·\n]+)", plain, re.IGNORECASE)
+        m = re.search(r"WG:\s*(.+)", plain, re.IGNORECASE)
         if m:
             wg = m.group(1).strip().lower()
 
         side = "?"
-        m = re.search(r"Side:\s*([^·\n]+)", plain, re.IGNORECASE)
+        m = re.search(r"Side:\s*(.+)", plain, re.IGNORECASE)
         if m:
             side = m.group(1).strip().lower()
 
         socks_active, socks_pin = "?", "none"
-        m = re.search(
-            r"SOCKS(?:\s+pin|\s+exit)?:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE
-        )
+        m = re.search(r"socks\s+(\S+)", side, re.IGNORECASE)
         if m:
-            socks_active, socks_pin = m.group(1), m.group(2)
+            socks_active = m.group(1)
+            socks_pin = m.group(1)
+        else:
+            m = re.search(
+                r"SOCKS(?:\s+pin|\s+exit)?:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE
+            )
+            if m:
+                socks_active, socks_pin = m.group(1), m.group(2)
 
         datapath = "?"
-        m = re.search(r"Datapath:\s*(\S+)", plain, re.IGNORECASE)
-        if m:
+        # WG line may be "auto→wg · censor0"
+        m = re.search(r"·\s*(\S+)\s*$", wg)
+        if m and m.group(1) in {"censor0", "tun0", "hy2-tun", "light"}:
             datapath = m.group(1)
+        else:
+            m = re.search(r"Datapath:\s*(\S+)", plain, re.IGNORECASE)
+            if m:
+                datapath = m.group(1)
 
-        if side == "?" and socks_pin in {"auto", "main", "backup", "none"}:
-            # Older snapshot without Side:
-            side = socks_pin if socks_pin != "none" else "?"
+        # Transport may be "auto→hy2" or "main=hy2 backup=hy2"
+        m = re.search(r"Transport:\s*(.+)", plain, re.IGNORECASE)
+        if m:
+            tline = m.group(1).strip()
+            m2 = re.search(r"main=(\S+)\s+backup=(\S+)", tline, re.IGNORECASE)
+            if m2:
+                main_t, backup_t = m2.group(1), m2.group(2)
+            else:
+                # auto→hy2 or hy2/hy2 or hy2
+                act = tline.split("→")[-1].strip()
+                if "/" in act:
+                    main_t, backup_t = act.split("/", 1)
+                elif act in {"hy2", "xhttp"}:
+                    main_t = backup_t = act
 
         return SnapshotFields(
             raw=raw,

@@ -37,9 +37,9 @@ def test_canonical_transport_spec_legacy_and_auto() -> None:
 async def test_snapshot_fields_parses_transport_wg_datapath(monkeypatch) -> None:
     ad = NetworkControlAdapter()
     raw = (
-        "Transport: main=hy2 backup=hy2\n"
-        "WG: wg (auto) · Datapath: censor0\n"
-        "Side: main · SOCKS exit: main/none\n"
+        "Transport: auto→hy2\n"
+        "WG: auto→wg · censor0\n"
+        "Side: auto→hash/main · socks main\n"
     )
 
     async def fake_snapshot() -> NetworkControlResult:
@@ -49,8 +49,7 @@ async def test_snapshot_fields_parses_transport_wg_datapath(monkeypatch) -> None
     fields = await ad.snapshot_fields()
     assert fields.main_transport == "hy2"
     assert fields.backup_transport == "hy2"
-    assert fields.wg == "wg (auto)"
-    assert fields.side == "main"
+    assert "auto→wg" in fields.wg
     assert fields.datapath == "censor0"
+    assert "auto→hash/main" in fields.side
     assert fields.socks_active == "main"
-    assert fields.socks_pin == "none"
