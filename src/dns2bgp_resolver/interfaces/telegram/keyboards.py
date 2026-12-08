@@ -48,6 +48,10 @@ def control_menu() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="Transport", callback_data="c:tr"),
                 InlineKeyboardButton(text="WAN", callback_data="c:wan"),
             ],
+            [
+                InlineKeyboardButton(text="SOCKS", callback_data="c:socks"),
+                InlineKeyboardButton(text="Datapath", callback_data="c:dp"),
+            ],
             [InlineKeyboardButton(text="◀ Назад", callback_data="m:main")],
         ]
     )
@@ -85,40 +89,80 @@ def control_wan_menu() -> InlineKeyboardMarkup:
     )
 
 
-def control_transport_menu() -> InlineKeyboardMarkup:
+def _tr_btn(side: str, mode: str, current: str) -> InlineKeyboardButton:
+    label = {
+        "hy2-wg": "hy2+wg",
+        "hy2-socks": "hy2+socks",
+        "xhttp-socks": "xhttp+socks",
+    }[mode]
+    mark = "✓ " if current == mode else ""
+    return InlineKeyboardButton(
+        text=f"{mark}{label}", callback_data=f"c:tr:{side}:{mode}"
+    )
+
+
+def control_transport_menu(
+    *, main_mode: str = "?", backup_mode: str = "?"
+) -> InlineKeyboardMarkup:
+    """Compact: main/backup rows with current mode marked; auto returns ladder."""
+    modes = ("hy2-wg", "hy2-socks", "xhttp-socks")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="both →", callback_data="noop")],
             [
-                InlineKeyboardButton(text="hy2+wg", callback_data="c:tr:both:hy2-wg"),
-                InlineKeyboardButton(text="hy2+socks", callback_data="c:tr:both:hy2-socks"),
                 InlineKeyboardButton(
-                    text="xhttp+socks", callback_data="c:tr:both:xhttp-socks"
-                ),
+                    text=f"main · {main_mode}", callback_data="noop"
+                )
             ],
-            [InlineKeyboardButton(text="main →", callback_data="noop")],
+            [_tr_btn("main", m, main_mode) for m in modes],
             [
-                InlineKeyboardButton(text="hy2+wg", callback_data="c:tr:main:hy2-wg"),
-                InlineKeyboardButton(text="hy2+socks", callback_data="c:tr:main:hy2-socks"),
                 InlineKeyboardButton(
-                    text="xhttp+socks", callback_data="c:tr:main:xhttp-socks"
-                ),
+                    text=f"backup · {backup_mode}", callback_data="noop"
+                )
             ],
-            [InlineKeyboardButton(text="backup →", callback_data="noop")],
-            [
-                InlineKeyboardButton(text="hy2+wg", callback_data="c:tr:backup:hy2-wg"),
-                InlineKeyboardButton(
-                    text="hy2+socks", callback_data="c:tr:backup:hy2-socks"
-                ),
-                InlineKeyboardButton(
-                    text="xhttp+socks", callback_data="c:tr:backup:xhttp-socks"
-                ),
-            ],
+            [_tr_btn("backup", m, backup_mode) for m in modes],
             [
                 InlineKeyboardButton(text="auto", callback_data="c:tr:auto"),
-                InlineKeyboardButton(text="📋 status", callback_data="c:tr:status"),
                 InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
             ],
+        ]
+    )
+
+
+def control_socks_menu(*, pin: str = "auto") -> InlineKeyboardMarkup:
+    pin_l = pin if pin not in {"", "none", "n/a", "?"} else "auto"
+
+    def mark(name: str) -> str:
+        return f"✓ {name}" if pin_l == name else name
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=mark("auto"), callback_data="c:socks:auto"),
+                InlineKeyboardButton(text=mark("main"), callback_data="c:socks:main"),
+                InlineKeyboardButton(
+                    text=mark("backup"), callback_data="c:socks:backup"
+                ),
+            ],
+            [InlineKeyboardButton(text="◀ Сеть", callback_data="m:control")],
+        ]
+    )
+
+
+def control_datapath_menu(*, datapath: str = "?") -> InlineKeyboardMarkup:
+    def mark(name: str, key: str) -> str:
+        return f"✓ {name}" if datapath == key else name
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=mark("WG censor0", "censor0"), callback_data="c:dp:wg"
+                ),
+                InlineKeyboardButton(
+                    text=mark("SOCKS tun0", "tun0"), callback_data="c:dp:socks"
+                ),
+            ],
+            [InlineKeyboardButton(text="◀ Сеть", callback_data="m:control")],
         ]
     )
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,16 @@ class NetworkControlResult:
     error: str | None = None
 
 
+@dataclass(frozen=True)
+class SnapshotFields:
+    raw: str
+    main_transport: str = "?"
+    backup_transport: str = "?"
+    socks_active: str = "?"
+    socks_pin: str = "none"
+    datapath: str = "?"
+
+
 class NetworkControlAdapter:
     """Shell bridge to nexus /opt/scripts net-control helpers (via sudo -n)."""
 
@@ -28,18 +39,27 @@ class NetworkControlAdapter:
         steer_script: str = "/opt/scripts/net-control-steer.sh",
         wan_script: str = "/opt/scripts/net-control-wan.sh",
         transport_script: str = "/opt/scripts/trunk-transport.sh",
+        socks_script: str = "/opt/scripts/net-control-socks.sh",
+        datapath_script: str = "/opt/scripts/net-control-datapath.sh",
         snapshot_script: str = "/usr/local/sbin/notify-net-snapshot.sh",
         timeout_sec: float = 30.0,
+        datapath_timeout_sec: float = 120.0,
     ) -> None:
         self._sudo = sudo
         self._steer = steer_script
         self._wan = wan_script
         self._transport = transport_script
+        self._socks = socks_script
+        self._datapath = datapath_script
         self._snapshot = snapshot_script
         self._timeout = timeout_sec
+        self._datapath_timeout = datapath_timeout_sec
 
-    async def _run(self, *argv: str) -> NetworkControlResult:
+    async def _run(
+        self, *argv: str, timeout: float | None = None
+    ) -> NetworkControlResult:
         cmd = [self._sudo, "-n", *argv]
+        limit = self._timeout if timeout is None else timeout
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -48,13 +68,13 @@ class NetworkControlAdapter:
             )
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(
-                    proc.communicate(), timeout=self._timeout
+                    proc.communicate(), timeout=limit
                 )
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
                 return NetworkControlResult(
-                    ok=False, output="", error=f"timeout after {self._timeout}s"
+                    ok=False, output="", error=f"timeout after {limit}s"
                 )
         except FileNotFoundError as exc:
             return NetworkControlResult(ok=False, output="", error=str(exc))
@@ -72,6 +92,40 @@ class NetworkControlAdapter:
     async def snapshot(self) -> NetworkControlResult:
         return await self._run(self._snapshot)
 
+    async def snapshot_fields(self) -> SnapshotFields:
+        result = await self.snapshot()
+        raw = result.output if result.ok else ""
+        fields = SnapshotFields(raw=raw or (result.error or ""))
+        if not result.ok or not raw:
+            return fields
+
+        plain = re.sub(r"</?code>", "", raw)
+        main_t = backup_t = "?"
+        m = re.search(
+            r"Transport:\s*main=(\S+)\s+backup=(\S+)", plain, re.IGNORECASE
+        )
+        if m:
+            main_t, backup_t = m.group(1), m.group(2)
+
+        socks_active, socks_pin = "?", "none"
+        m = re.search(r"SOCKS:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE)
+        if m:
+            socks_active, socks_pin = m.group(1), m.group(2)
+
+        datapath = "?"
+        m = re.search(r"Datapath:\s*(\S+)", plain, re.IGNORECASE)
+        if m:
+            datapath = m.group(1)
+
+        return SnapshotFields(
+            raw=raw,
+            main_transport=main_t,
+            backup_transport=backup_t,
+            socks_active=socks_active,
+            socks_pin=socks_pin,
+            datapath=datapath,
+        )
+
     async def steer(self, mode: str) -> NetworkControlResult:
         if mode not in {"status", "auto", "main", "backup"}:
             return NetworkControlResult(ok=False, output="", error=f"bad steer {mode}")
@@ -83,8 +137,6 @@ class NetworkControlAdapter:
         return await self._run(self._wan, mode)
 
     async def transport(self, spec: str) -> NetworkControlResult:
-        # status|auto|main:MODE|backup:MODE|both:MODE
-        allowed_prefixes = ("status", "auto", "main:", "backup:", "both:")
         if spec not in {"status", "auto"} and not any(
             spec.startswith(p) for p in ("main:", "backup:", "both:")
         ):
@@ -97,5 +149,16 @@ class NetworkControlAdapter:
                 return NetworkControlResult(
                     ok=False, output="", error=f"bad transport mode {mode}"
                 )
-        _ = allowed_prefixes
         return await self._run(self._transport, spec)
+
+    async def socks(self, mode: str) -> NetworkControlResult:
+        if mode not in {"status", "auto", "main", "backup"}:
+            return NetworkControlResult(ok=False, output="", error=f"bad socks {mode}")
+        return await self._run(self._socks, mode)
+
+    async def datapath(self, mode: str) -> NetworkControlResult:
+        if mode not in {"status", "wg", "socks", "censor0", "tun0"}:
+            return NetworkControlResult(
+                ok=False, output="", error=f"bad datapath {mode}"
+            )
+        return await self._run(self._datapath, mode, timeout=self._datapath_timeout)
