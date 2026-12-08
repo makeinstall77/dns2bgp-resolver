@@ -19,11 +19,25 @@ class NetworkControlResult:
     error: str | None = None
 
 
+_TRANSPORT_MODES = frozenset({"hy2", "xhttp"})
+_TRANSPORT_LEGACY = {
+    "hy2-wg": "hy2",
+    "hy2-socks": "hy2",
+    "xhttp-socks": "xhttp",
+}
+
+
+def normalize_transport_mode(mode: str) -> str:
+    """Map snapshot/callback modes to hy2 | xhttp (pass-through if already canonical)."""
+    return _TRANSPORT_LEGACY.get(mode, mode)
+
+
 @dataclass(frozen=True)
 class SnapshotFields:
     raw: str
     main_transport: str = "?"
     backup_transport: str = "?"
+    wg: str = "?"
     socks_active: str = "?"
     socks_pin: str = "none"
     datapath: str = "?"
@@ -40,6 +54,7 @@ class NetworkControlAdapter:
         wan_script: str = "/opt/scripts/net-control-wan.sh",
         transport_script: str = "/opt/scripts/trunk-transport.sh",
         socks_script: str = "/opt/scripts/net-control-socks.sh",
+        wg_script: str = "/opt/scripts/net-control-wg.sh",
         datapath_script: str = "/opt/scripts/net-control-datapath.sh",
         snapshot_script: str = "/usr/local/sbin/notify-net-snapshot.sh",
         timeout_sec: float = 30.0,
@@ -50,6 +65,7 @@ class NetworkControlAdapter:
         self._wan = wan_script
         self._transport = transport_script
         self._socks = socks_script
+        self._wg = wg_script
         self._datapath = datapath_script
         self._snapshot = snapshot_script
         self._timeout = timeout_sec
@@ -107,6 +123,11 @@ class NetworkControlAdapter:
         if m:
             main_t, backup_t = m.group(1), m.group(2)
 
+        wg = "?"
+        m = re.search(r"WG:\s*(\S+)", plain, re.IGNORECASE)
+        if m:
+            wg = m.group(1).lower()
+
         socks_active, socks_pin = "?", "none"
         m = re.search(r"SOCKS:\s*([^/\s]+)/(\S+)", plain, re.IGNORECASE)
         if m:
@@ -121,6 +142,7 @@ class NetworkControlAdapter:
             raw=raw,
             main_transport=main_t,
             backup_transport=backup_t,
+            wg=wg,
             socks_active=socks_active,
             socks_pin=socks_pin,
             datapath=datapath,
@@ -136,20 +158,37 @@ class NetworkControlAdapter:
             return NetworkControlResult(ok=False, output="", error=f"bad wan {mode}")
         return await self._run(self._wan, mode)
 
+    def _canonical_transport_spec(self, spec: str) -> str | None:
+        if spec in {"status", "auto"}:
+            return spec
+        if not any(spec.startswith(p) for p in ("main:", "backup:", "both:")):
+            return None
+        side, mode = spec.split(":", 1)
+        mode = normalize_transport_mode(mode)
+        if mode not in _TRANSPORT_MODES:
+            return None
+        return f"{side}:{mode}"
+
     async def transport(self, spec: str) -> NetworkControlResult:
-        if spec not in {"status", "auto"} and not any(
-            spec.startswith(p) for p in ("main:", "backup:", "both:")
-        ):
+        canonical = self._canonical_transport_spec(spec)
+        if canonical is None:
             return NetworkControlResult(
                 ok=False, output="", error=f"bad transport {spec}"
             )
-        if spec.startswith(("main:", "backup:", "both:")):
-            mode = spec.split(":", 1)[1]
-            if mode not in {"hy2-wg", "hy2-socks", "xhttp-socks"}:
-                return NetworkControlResult(
-                    ok=False, output="", error=f"bad transport mode {mode}"
-                )
-        return await self._run(self._transport, spec)
+        return await self._run(self._transport, canonical)
+
+    async def wg(self, mode: str) -> NetworkControlResult:
+        if mode not in {"status", "on", "off"}:
+            return NetworkControlResult(ok=False, output="", error=f"bad wg {mode}")
+        result = await self._run(self._wg, mode, timeout=self._datapath_timeout)
+        if result.ok:
+            return result
+        err = (result.error or "").lower()
+        missing = "no such file" in err or "not found" in err
+        if not missing:
+            return result
+        dp_map = {"on": "wg", "off": "socks", "status": "status"}
+        return await self.datapath(dp_map[mode])
 
     async def socks(self, mode: str) -> NetworkControlResult:
         if mode not in {"status", "auto", "main", "backup"}:

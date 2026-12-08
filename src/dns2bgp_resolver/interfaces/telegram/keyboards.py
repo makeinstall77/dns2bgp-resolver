@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dns2bgp_resolver.infrastructure.network_control.adapter import normalize_transport_mode
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
 BTN_HOME = "🏠 Меню"
@@ -50,8 +52,9 @@ def control_menu() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="SOCKS", callback_data="c:socks"),
-                InlineKeyboardButton(text="Datapath", callback_data="c:dp"),
+                InlineKeyboardButton(text="WG", callback_data="c:wg"),
             ],
+            [InlineKeyboardButton(text="Datapath", callback_data="c:dp")],
             [InlineKeyboardButton(text="◀ Назад", callback_data="m:main")],
         ]
     )
@@ -90,38 +93,57 @@ def control_wan_menu() -> InlineKeyboardMarkup:
 
 
 def _tr_btn(side: str, mode: str, current: str) -> InlineKeyboardButton:
-    label = {
-        "hy2-wg": "hy2+wg",
-        "hy2-socks": "hy2+socks",
-        "xhttp-socks": "xhttp+socks",
-    }[mode]
-    mark = "✓ " if current == mode else ""
+    cur = normalize_transport_mode(current)
+    mark = "✓ " if cur == mode else ""
     return InlineKeyboardButton(
-        text=f"{mark}{label}", callback_data=f"c:tr:{side}:{mode}"
+        text=f"{mark}{mode}", callback_data=f"c:tr:{side}:{mode}"
     )
 
 
 def control_transport_menu(
     *, main_mode: str = "?", backup_mode: str = "?"
 ) -> InlineKeyboardMarkup:
-    """Compact: main/backup rows with current mode marked; auto returns ladder."""
-    modes = ("hy2-wg", "hy2-socks", "xhttp-socks")
+    """Per-trunk transport hy2 | xhttp; auto hands control back to controller."""
+    modes = ("hy2", "xhttp")
+    main_disp = normalize_transport_mode(main_mode)
+    backup_disp = normalize_transport_mode(backup_mode)
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=f"main · {main_mode}", callback_data="noop"
+                    text=f"main · {main_disp}", callback_data="noop"
                 )
             ],
             [_tr_btn("main", m, main_mode) for m in modes],
             [
                 InlineKeyboardButton(
-                    text=f"backup · {backup_mode}", callback_data="noop"
+                    text=f"backup · {backup_disp}", callback_data="noop"
                 )
             ],
             [_tr_btn("backup", m, backup_mode) for m in modes],
             [
                 InlineKeyboardButton(text="auto", callback_data="c:tr:auto"),
+                InlineKeyboardButton(text="📋 status", callback_data="c:tr:status"),
+                InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
+            ],
+        ]
+    )
+
+
+def control_wg_menu(*, wg: str = "?") -> InlineKeyboardMarkup:
+    wg_l = (wg or "?").lower()
+
+    def mark(label: str, key: str) -> str:
+        return f"✓ {label}" if wg_l == key else label
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=mark("on", "on"), callback_data="c:wg:on"),
+                InlineKeyboardButton(text=mark("off", "off"), callback_data="c:wg:off"),
+            ],
+            [
+                InlineKeyboardButton(text="📋 status", callback_data="c:wg:status"),
                 InlineKeyboardButton(text="◀ Сеть", callback_data="m:control"),
             ],
         ]

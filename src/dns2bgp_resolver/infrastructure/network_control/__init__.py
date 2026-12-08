@@ -3,6 +3,7 @@ from dns2bgp_resolver.infrastructure.network_control.adapter import (
     NetworkControlError,
     NetworkControlResult,
     SnapshotFields,
+    normalize_transport_mode,
 )
 
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     "NetworkControlError",
     "NetworkControlResult",
     "SnapshotFields",
+    "normalize_transport_mode",
 ]

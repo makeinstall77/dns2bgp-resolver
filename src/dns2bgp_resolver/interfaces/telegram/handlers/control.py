@@ -18,6 +18,7 @@ from dns2bgp_resolver.interfaces.telegram.keyboards import (
     control_steer_menu,
     control_transport_menu,
     control_wan_menu,
+    control_wg_menu,
 )
 from dns2bgp_resolver.interfaces.telegram.ui import BotUi
 
@@ -171,7 +172,7 @@ async def cb_tr_menu(
     if callback.message:
         await ui.edit(
             callback.message,
-            f"Transport (✓ = текущий; auto = лестница)\n{fields.raw}",
+            f"Transport hy2 | xhttp (✓ = текущий)\n{fields.raw}",
             reply_markup=control_transport_menu(
                 main_mode=fields.main_transport,
                 backup_mode=fields.backup_transport,
@@ -189,8 +190,8 @@ async def cb_tr_action(
         await callback.answer("Access denied.", show_alert=True)
         return
     parts = (callback.data or "").split(":")
-    if len(parts) == 3 and parts[2] == "auto":
-        spec = "auto"
+    if len(parts) == 3 and parts[2] in {"auto", "status"}:
+        spec = parts[2]
     elif len(parts) == 4:
         spec = f"{parts[2]}:{parts[3]}"
     else:
@@ -210,6 +211,54 @@ async def cb_tr_action(
             parse_mode=_HTML,
         )
     await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
+
+
+@router.callback_query(F.data == "c:wg")
+async def cb_wg_menu(
+    callback: CallbackQuery, container: AppContainer, ui: BotUi
+) -> None:
+    if _deny(callback, container):
+        await callback.answer("Access denied.", show_alert=True)
+        return
+    fields = await _fields()
+    if callback.message:
+        await ui.edit(
+            callback.message,
+            f"WireGuard datapath (on ↔ off)\n{fields.raw}",
+            reply_markup=control_wg_menu(wg=fields.wg),
+            parse_mode=_HTML,
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("c:wg:"))
+async def cb_wg_action(
+    callback: CallbackQuery, container: AppContainer, ui: BotUi
+) -> None:
+    if _deny(callback, container):
+        await callback.answer("Access denied.", show_alert=True)
+        return
+    mode = (callback.data or "").split(":")[-1]
+    if mode not in {"on", "off", "status"}:
+        await callback.answer("Bad WG callback", show_alert=True)
+        return
+    if mode in {"on", "off"}:
+        await callback.answer("Переключаю WG…")
+    result = await _adapter().wg(mode)
+    try:
+        fields = await _fields()
+        detail = _esc(result.output if result.ok else f"Error: {result.error}")
+        if callback.message:
+            await ui.edit(
+                callback.message,
+                f"WG → <code>{_esc(mode)}</code>\n{detail}\n\n{fields.raw}",
+                reply_markup=control_wg_menu(wg=fields.wg),
+                parse_mode=_HTML,
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    if mode == "status":
+        await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
 
 
 @router.callback_query(F.data == "c:socks")
