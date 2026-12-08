@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import html
+
 from aiogram import F, Router
+from aiogram.enums import ParseMode
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, Message
 
 from dns2bgp_resolver.container import AppContainer
 from dns2bgp_resolver.infrastructure.network_control import NetworkControlAdapter
@@ -17,12 +20,7 @@ from dns2bgp_resolver.interfaces.telegram.ui import BotUi
 
 router = Router()
 
-_CTRL_TEXT = (
-    "🎛 Сеть\n"
-    "Steer: auto(hash) / main / backup\n"
-    "Transport: hy2+wg → hy2+socks → xhttp+socks\n"
-    "WAN: auto(jhash) / ppp0 / wan1 (синхрон trunk pin)"
-)
+_HTML = ParseMode.HTML
 
 
 def _adapter() -> NetworkControlAdapter:
@@ -33,11 +31,30 @@ def _deny(callback: CallbackQuery, container: AppContainer) -> bool:
     return not allowed(container, callback.from_user.id if callback.from_user else None)
 
 
-async def show_control(message, ui: BotUi, *, edit: bool = True) -> None:
+def _esc(text: str) -> str:
+    return html.escape(text, quote=False)
+
+
+async def _status_body() -> str:
+    result = await _adapter().snapshot()
+    if result.ok and result.output.strip():
+        # Snapshot helper already emits HTML (<code>…</code>).
+        return result.output.strip()
+    err = _esc(result.error or "snapshot unavailable")
+    return f"⚠️ {err}"
+
+
+async def _control_text() -> str:
+    body = await _status_body()
+    return f"🎛 <b>Сеть</b>\n{body}"
+
+
+async def show_control(message: Message, ui: BotUi, *, edit: bool = True) -> None:
+    text = await _control_text()
     if edit:
-        await ui.edit(message, _CTRL_TEXT, reply_markup=control_menu())
+        await ui.edit(message, text, reply_markup=control_menu(), parse_mode=_HTML)
     else:
-        await ui.reply(message, _CTRL_TEXT, reply_markup=control_menu())
+        await ui.reply(message, text, reply_markup=control_menu(), parse_mode=_HTML)
 
 
 @router.callback_query(F.data == "m:control")
@@ -60,13 +77,10 @@ async def cb_snap(
     if _deny(callback, container):
         await callback.answer("Access denied.", show_alert=True)
         return
-    result = await _adapter().snapshot()
-    body = result.output if result.ok else f"Error: {result.error}"
-    text = f"📡 Снимок сети\n{body}"
     if callback.message:
-        await ui.edit(callback.message, text, reply_markup=control_menu())
+        await show_control(callback.message, ui, edit=True)
     toast = "Обновлено" if (callback.data or "").endswith(":r") else None
-    await callback.answer(toast or ("OK" if result.ok else "Error"), show_alert=not result.ok)
+    await callback.answer(toast)
 
 
 @router.callback_query(F.data == "c:steer")
@@ -76,11 +90,13 @@ async def cb_steer_menu(
     if _deny(callback, container):
         await callback.answer("Access denied.", show_alert=True)
         return
+    body = await _status_body()
     if callback.message:
         await ui.edit(
             callback.message,
-            "Steer / trunk prefer",
+            f"Steer / trunk prefer\n{body}",
             reply_markup=control_steer_menu(),
+            parse_mode=_HTML,
         )
     await callback.answer()
 
@@ -94,12 +110,14 @@ async def cb_steer_action(
         return
     mode = (callback.data or "").split(":")[-1]
     result = await _adapter().steer(mode)
-    body = result.output if result.ok else f"Error: {result.error}"
+    body = await _status_body()
+    detail = _esc(result.output if result.ok else f"Error: {result.error}")
     if callback.message:
         await ui.edit(
             callback.message,
-            f"Steer → {mode}\n{body}",
+            f"Steer → <code>{_esc(mode)}</code>\n{detail}\n\n{body}",
             reply_markup=control_steer_menu(),
+            parse_mode=_HTML,
         )
     await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
 
@@ -111,11 +129,13 @@ async def cb_wan_menu(
     if _deny(callback, container):
         await callback.answer("Access denied.", show_alert=True)
         return
+    body = await _status_body()
     if callback.message:
         await ui.edit(
             callback.message,
-            "WAN outbound (ppp0 / wan1) + trunk pin sync",
+            f"WAN outbound (ppp0 / wan1) + trunk pin sync\n{body}",
             reply_markup=control_wan_menu(),
+            parse_mode=_HTML,
         )
     await callback.answer()
 
@@ -129,12 +149,14 @@ async def cb_wan_action(
         return
     mode = (callback.data or "").split(":")[-1]
     result = await _adapter().wan(mode)
-    body = result.output if result.ok else f"Error: {result.error}"
+    body = await _status_body()
+    detail = _esc(result.output if result.ok else f"Error: {result.error}")
     if callback.message:
         await ui.edit(
             callback.message,
-            f"WAN → {mode}\n{body}",
+            f"WAN → <code>{_esc(mode)}</code>\n{detail}\n\n{body}",
             reply_markup=control_wan_menu(),
+            parse_mode=_HTML,
         )
     await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
 
@@ -146,11 +168,13 @@ async def cb_tr_menu(
     if _deny(callback, container):
         await callback.answer("Access denied.", show_alert=True)
         return
+    body = await _status_body()
     if callback.message:
         await ui.edit(
             callback.message,
-            "Transport ladder (manual pin; auto = controller)",
+            f"Transport ladder (manual pin; auto = controller)\n{body}",
             reply_markup=control_transport_menu(),
+            parse_mode=_HTML,
         )
     await callback.answer()
 
@@ -162,7 +186,6 @@ async def cb_tr_action(
     if _deny(callback, container):
         await callback.answer("Access denied.", show_alert=True)
         return
-    # c:tr:status | c:tr:auto | c:tr:both:hy2-wg | c:tr:main:hy2-socks ...
     parts = (callback.data or "").split(":")
     if len(parts) == 3 and parts[2] in {"status", "auto"}:
         spec = parts[2]
@@ -172,11 +195,13 @@ async def cb_tr_action(
         await callback.answer("Bad transport callback", show_alert=True)
         return
     result = await _adapter().transport(spec)
-    body = result.output if result.ok else f"Error: {result.error}"
+    body = await _status_body()
+    detail = _esc(result.output if result.ok else f"Error: {result.error}")
     if callback.message:
         await ui.edit(
             callback.message,
-            f"Transport → {spec}\n{body}",
+            f"Transport → <code>{_esc(spec)}</code>\n{detail}\n\n{body}",
             reply_markup=control_transport_menu(),
+            parse_mode=_HTML,
         )
     await callback.answer("OK" if result.ok else "Error", show_alert=not result.ok)
