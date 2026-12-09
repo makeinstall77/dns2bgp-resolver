@@ -118,7 +118,7 @@ class NetworkControlAdapter:
         if not result.ok or not raw:
             return fields
 
-        plain = re.sub(r"</?code>", "", raw)
+        plain = re.sub(r"</?(?:code|b)>", "", raw)
         main_t = backup_t = "?"
         m = re.search(
             r"Transport:\s*main=(\S+)\s+backup=(\S+)", plain, re.IGNORECASE
@@ -132,7 +132,7 @@ class NetworkControlAdapter:
             wg = m.group(1).strip().lower()
 
         side = "?"
-        m = re.search(r"Side:\s*(.+)", plain, re.IGNORECASE)
+        m = re.search(r"(?:Path|Side):\s*(.+)", plain, re.IGNORECASE)
         if m:
             side = m.group(1).strip().lower()
 
@@ -166,8 +166,8 @@ class NetworkControlAdapter:
             if m2:
                 main_t, backup_t = m2.group(1), m2.group(2)
             else:
-                # auto→hy2 or hy2/hy2 or hy2
-                act = tline.split("→")[-1].strip()
+                # auto→hy2, auto — hy2, hy2/hy2, or hy2
+                act = re.split(r"[→—]", tline)[-1].strip()
                 if "/" in act:
                     main_t, backup_t = act.split("/", 1)
                 elif act in {"hy2", "xhttp"}:
@@ -185,7 +185,7 @@ class NetworkControlAdapter:
         )
 
     async def side(self, mode: str) -> NetworkControlResult:
-        if mode not in {"status", "auto", "main", "backup"}:
+        if mode not in {"status", "auto", "auto-hash", "auto-best", "main", "backup"}:
             return NetworkControlResult(ok=False, output="", error=f"bad side {mode}")
         result = await self._run(self._side, mode)
         if result.ok:
@@ -196,14 +196,15 @@ class NetworkControlAdapter:
             return result
         # Fallback: apply steer then socks separately
         a = await self.steer(mode)
-        b = await self.socks(mode)
+        socks_mode = "auto" if mode in {"auto-hash", "auto-best"} else mode
+        b = await self.socks(socks_mode)
         ok = a.ok and b.ok
         out = "\n".join(x for x in (a.output, b.output) if x)
         err_o = None if ok else (a.error or b.error)
         return NetworkControlResult(ok=ok, output=out or "OK", error=err_o)
 
     async def steer(self, mode: str) -> NetworkControlResult:
-        if mode not in {"status", "auto", "main", "backup"}:
+        if mode not in {"status", "auto", "auto-hash", "auto-best", "main", "backup"}:
             return NetworkControlResult(ok=False, output="", error=f"bad steer {mode}")
         return await self._run(self._steer, mode)
 

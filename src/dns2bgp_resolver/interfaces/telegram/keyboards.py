@@ -56,12 +56,16 @@ def control_menu() -> InlineKeyboardMarkup:
 
 
 def control_side_menu(*, side: str = "?") -> InlineKeyboardMarkup:
-    """Unified trunk side: WG steer + SOCKS pin."""
+    """Unified trunk path: auto-hash / auto-best / main / backup."""
     s = (side or "?").lower()
-    if s.startswith("auto"):
-        cur = "auto"
-    elif s in {"main", "backup"}:
-        cur = s
+    if s.startswith("auto-best") or s.startswith("auto best"):
+        cur = "auto-best"
+    elif s.startswith("auto"):
+        cur = "auto-hash"
+    elif s.startswith("main"):
+        cur = "main"
+    elif s.startswith("backup"):
+        cur = "backup"
     else:
         cur = s
 
@@ -72,8 +76,15 @@ def control_side_menu(*, side: str = "?") -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=mark("auto", "auto"), callback_data="c:side:auto"
+                    text=mark("auto hash", "auto-hash"),
+                    callback_data="c:side:auto-hash",
                 ),
+                InlineKeyboardButton(
+                    text=mark("auto best", "auto-best"),
+                    callback_data="c:side:auto-best",
+                ),
+            ],
+            [
                 InlineKeyboardButton(
                     text=mark("main", "main"), callback_data="c:side:main"
                 ),

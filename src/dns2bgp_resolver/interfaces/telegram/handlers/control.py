@@ -108,7 +108,7 @@ async def cb_side_action(
         await callback.answer("Access denied.", show_alert=True)
         return
     mode = (callback.data or "").split(":")[-1]
-    if mode not in {"status", "auto", "main", "backup"}:
+    if mode not in {"status", "auto", "auto-hash", "auto-best", "main", "backup"}:
         await callback.answer("Bad Side callback", show_alert=True)
         return
     result = await _adapter().side(mode)
