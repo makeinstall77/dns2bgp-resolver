@@ -31,6 +31,9 @@ async def run_services(
     purged = await container.repository.purge_orphan_passive_hits()
     if purged:
         logger.info("purged %d orphan passive hit(s)", purged)
+    limited = await container.pipeline.enforce_passive_limits()
+    if limited:
+        logger.info("startup passive limit enforcement removed %d hit(s)", limited)
     await container.pipeline.export_routes()
 
     tasks: list[asyncio.Task] = []

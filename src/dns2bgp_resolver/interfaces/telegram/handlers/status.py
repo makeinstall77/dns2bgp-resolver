@@ -34,6 +34,7 @@ async def _render(container: AppContainer, *, live_left_sec: int | None) -> str:
         bird=container.settings.bird,
         dnstap=container.settings.dnstap,
         clock_now=_clock.now(),
+        pool_snapshot=container.pipeline.pool_snapshot,
     )
     return format_status_text(status, live_left_sec=live_left_sec)
 

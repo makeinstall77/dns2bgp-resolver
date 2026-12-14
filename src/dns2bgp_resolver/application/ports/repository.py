@@ -36,7 +36,6 @@ class SyncPreview:
     would_add: int
     would_remove: int
     skipped_manual: int
-    target_names: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,8 +219,12 @@ class DomainRepository(ABC):
         """Return False if keyword not found."""
 
     @abstractmethod
-    async def list_due(self, now: datetime) -> list[Domain]:
+    async def list_due(self, now: datetime, *, limit: int | None = None) -> list[Domain]:
         """Enabled *manual* domains with next_resolve_at <= now (or never resolved)."""
+
+    @abstractmethod
+    async def count_due(self, now: datetime) -> int:
+        """Count of enabled manual domains due for resolve."""
 
     @abstractmethod
     async def list_index_names(self) -> list[str]:
@@ -234,6 +237,10 @@ class DomainRepository(ABC):
     @abstractmethod
     async def list_ipv6_suppress_names(self) -> list[str]:
         """Enabled domain names that should suppress AAAA (dnsdist export)."""
+
+    @abstractmethod
+    async def exclude_manual_names(self, names: set[str]) -> set[str]:
+        """Return names with manual-domain collisions removed."""
 
     @abstractmethod
     async def set_suppress_ipv6(self, domain_id: int, mode: str) -> Domain | None:
@@ -302,6 +309,22 @@ class DomainRepository(ABC):
         """All stored passive IPs (including orphans)."""
 
     @abstractmethod
+    async def count_passive_ips(self) -> int:
+        """Number of stored passive IPs (including orphans)."""
+
+    @abstractmethod
+    async def count_passive_announce_ips(self) -> int:
+        """Passive IPs joined to enabled non-direct domains."""
+
+    @abstractmethod
+    async def count_active_manual_ips(self) -> int:
+        """IPv4 address rows for enabled manual domains."""
+
+    @abstractmethod
+    async def count_static_prefixes(self) -> tuple[int, int]:
+        """Return (total, enabled) static prefix counts."""
+
+    @abstractmethod
     async def list_passive_ips_with_policy(self) -> list[tuple[str, str]]:
         """Passive IPs joined to an enabled domain: (ip, route_policy)."""
 
@@ -310,5 +333,18 @@ class DomainRepository(ABC):
         """Delete passive hits with no matching domain row. Return deleted count."""
 
     @abstractmethod
+    async def enforce_passive_limits(
+        self,
+        *,
+        max_ips: int = 0,
+        older_than: datetime | None = None,
+    ) -> int:
+        """Delete stale and/or excess oldest passive hits. Return deleted count."""
+
+    @abstractmethod
     async def list_passive_hits(self, *, limit: int = 100) -> list[PassiveHit]:
         ...
+
+    @abstractmethod
+    async def get_sync_pending_meta(self, list_id: int) -> SyncPendingConfirmation | None:
+        """Pending row for list without loading target_names into memory."""

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -10,7 +11,7 @@ from dns2bgp_resolver.application.ports.clock import Clock
 from dns2bgp_resolver.application.ports.dns_resolver import DnsResolver
 from dns2bgp_resolver.application.ports.repository import DomainRepository
 from dns2bgp_resolver.application.ports.route_exporter import RouteExporter
-from dns2bgp_resolver.config import RefreshSettings
+from dns2bgp_resolver.config import DnstapSettings, RefreshSettings
 from dns2bgp_resolver.domain import (
     Domain,
     DomainName,
@@ -26,6 +27,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class ExportPoolSnapshot:
+    """Last successful export pool sizes (for status without full re-scan)."""
+
+    manual_ips: int
+    passive_ips: int
+    static_enabled: int
+    unique_prefixes: int
+
+
 class ResolvePipeline:
     """Orchestrates resolve → persist → coalesced export-if-changed."""
 
@@ -39,12 +50,14 @@ class ResolvePipeline:
         *,
         export_path: str,
         export_min_interval: float = 60.0,
+        dnstap: DnstapSettings | None = None,
     ) -> None:
         self._repository = repository
         self._resolver = resolver
         self._exporter = exporter
         self._clock = clock
         self._refresh = refresh
+        self._dnstap = dnstap or DnstapSettings()
         self._export_path = export_path
         self._export_min_interval = max(0.0, float(export_min_interval))
         self._export_dirty = False
@@ -53,6 +66,11 @@ class ResolvePipeline:
         self._flush_task: asyncio.Task[None] | None = None
         self._resolve_concurrency = max(1, int(refresh.resolve_concurrency))
         self._resolve_batch_size = max(1, int(refresh.resolve_batch_size))
+        self._pool_snapshot: ExportPoolSnapshot | None = None
+
+    @property
+    def pool_snapshot(self) -> ExportPoolSnapshot | None:
+        return self._pool_snapshot
 
     def _next_resolve_delay(self, ttl_seconds: int | None) -> timedelta:
         if ttl_seconds is None or ttl_seconds <= 0:
@@ -77,17 +95,14 @@ class ResolvePipeline:
         return await self._resolve_domain(domain)
 
     async def resolve_all(self) -> list[ResolveSummary]:
-        domains = [
-            d
-            for d in await self._repository.list_all()
-            if d.enabled and d.id is not None and d.source == "manual"
-        ]
+        items, _ = await self._repository.list_manual()
+        domains = [d for d in items if d.enabled and d.id is not None]
         return await self._resolve_many(domains)
 
     async def resolve_due(self) -> list[ResolveSummary]:
         now = self._clock.now()
-        due = await self._repository.list_due(now)
-        due = [d for d in due if d.id is not None][: self._resolve_batch_size]
+        due = await self._repository.list_due(now, limit=self._resolve_batch_size)
+        due = [d for d in due if d.id is not None]
         return await self._resolve_many(due)
 
     async def _resolve_many(self, domains: list[Domain]) -> list[ResolveSummary]:
@@ -215,6 +230,9 @@ class ResolvePipeline:
 
         announce: set[str] = set()
         direct: set[str] = set()
+        manual_ann = 0
+        passive_ann = 0
+        static_enabled = 0
 
         for ip, policy in await self._repository.all_active_ips_with_policy():
             if not is_announcable_ipv4(ip):
@@ -224,6 +242,7 @@ class ResolvePipeline:
                 direct.add(prefix)
             else:
                 announce.add(prefix)
+                manual_ann += 1
 
         for ip, policy in await self._repository.list_passive_ips_with_policy():
             if not is_announcable_ipv4(ip):
@@ -233,10 +252,12 @@ class ResolvePipeline:
                 direct.add(prefix)
             else:
                 announce.add(prefix)
+                passive_ann += 1
 
         for static in await self._repository.list_static_prefixes():
             if not static.enabled or not is_announcable_prefix(static.cidr):
                 continue
+            static_enabled += 1
             if static.route_policy == "direct":
                 direct.add(static.cidr)
             else:
@@ -251,7 +272,30 @@ class ResolvePipeline:
                 skipped=True,
                 skip_reason="refused empty wipe of non-empty bird file",
             )
+        self._pool_snapshot = ExportPoolSnapshot(
+            manual_ips=manual_ann,
+            passive_ips=passive_ann,
+            static_enabled=static_enabled,
+            unique_prefixes=len(ordered),
+        )
         return ExportSummary(prefix_count=len(ordered), path=self._export_path)
+
+    async def enforce_passive_limits(self) -> int:
+        """Apply configured TTL/cap on passive_hits. Return deleted count."""
+        max_ips = max(0, int(self._dnstap.max_passive_ips))
+        ttl = max(0, int(self._dnstap.passive_ttl_seconds))
+        older_than = None
+        if ttl > 0:
+            older_than = self._clock.now() - timedelta(seconds=ttl)
+        if max_ips <= 0 and older_than is None:
+            return 0
+        deleted = await self._repository.enforce_passive_limits(
+            max_ips=max_ips,
+            older_than=older_than,
+        )
+        if deleted:
+            logger.info("enforced passive limits: deleted %d hit(s)", deleted)
+        return deleted
 
     async def record_passive_hit(self, ip: str, matched_name: str) -> bool:
         """Record dnstap observation; export if new IP. Return True if new."""
@@ -260,6 +304,8 @@ class ResolvePipeline:
         now = self._clock.now()
         is_new = await self._repository.upsert_passive_hit(ip, matched_name, seen_at=now)
         if is_new:
+            # Cap after insert so a fresh hit is kept preferentially over oldest.
+            await self.enforce_passive_limits()
             await self._request_export()
         return is_new
 

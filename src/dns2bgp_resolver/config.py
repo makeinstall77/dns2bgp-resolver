@@ -64,6 +64,10 @@ class DnstapSettings(BaseModel):
     listen_tcp: str = ""
     """Optional TCP listen addr host:port (e.g. 127.0.0.1:9255). Prefer over unix if unbound drops frames on AF_UNIX."""
     socket_mode: int = 0o666
+    # Cap stored passive IPs (0 = unlimited). Oldest by last_seen are evicted first.
+    max_passive_ips: int = 50_000
+    # Drop passive hits with last_seen older than this many seconds (0 = disabled).
+    passive_ttl_seconds: int = 0
 
 
 class Ipv6Settings(BaseModel):

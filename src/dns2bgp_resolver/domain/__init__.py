@@ -57,6 +57,9 @@ def filter_suppress_names_manual_priority(
         if source == "manual":
             result.append(name)
             continue
+        if not allows:
+            result.append(name)
+            continue
         drop = False
         for allow in allows:
             if suffix_match_covers(name, allow) or suffix_match_covers(allow, name):

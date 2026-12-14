@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Protocol
 
 from dns2bgp_resolver.application.ports.repository import DomainRepository
+from dns2bgp_resolver.application.services.resolve_pipeline import ExportPoolSnapshot
 from dns2bgp_resolver.config import BirdSettings, DnstapSettings
-from dns2bgp_resolver.domain import ip_to_prefix32, is_announcable_ipv4, is_announcable_prefix, summarize_prefixes
 from dns2bgp_resolver.infrastructure.bird.static_file_exporter import (
     count_routes_in_file,
     query_bird_route_count,
@@ -151,37 +151,30 @@ async def collect_service_status(
     bird: BirdSettings,
     dnstap: DnstapSettings,
     clock_now: datetime,
+    pool_snapshot: ExportPoolSnapshot | None = None,
 ) -> ServiceStatus:
     _, manual_total = await repository.list_manual(offset=0, limit=1)
     _, auto_total = await repository.search_auto("", offset=0, limit=1)
-    static = await repository.list_static_prefixes()
-    passive_ips = await repository.list_passive_ips()
-    passive_with_policy = await repository.list_passive_ips_with_policy()
+    static_total, static_enabled = await repository.count_static_prefixes()
+    passive_ips = await repository.count_passive_ips()
     lists = await repository.list_domain_lists()
-    due = await repository.list_due(clock_now)
+    due_resolve = await repository.count_due(clock_now)
     keywords = await repository.list_exclude_keywords()
-    manual_ips = await repository.all_active_ips()
 
-    prefixes: set[str] = set()
-    manual_ann = 0
-    for ip in manual_ips:
-        if is_announcable_ipv4(ip):
-            manual_ann += 1
-            prefixes.add(ip_to_prefix32(ip))
-    passive_ann = 0
-    for ip, policy in passive_with_policy:
-        if policy == "direct" or not is_announcable_ipv4(ip):
-            continue
-        passive_ann += 1
-        prefixes.add(ip_to_prefix32(ip))
-    static_enabled = 0
-    for item in static:
-        if item.enabled and is_announcable_prefix(item.cidr):
-            static_enabled += 1
-            prefixes.add(item.cidr)
-    prefixes_summarized = summarize_prefixes(prefixes)
+    if pool_snapshot is not None:
+        manual_ann = pool_snapshot.manual_ips
+        passive_ann = pool_snapshot.passive_ips
+        prefixes_summarized = pool_snapshot.unique_prefixes
+        static_enabled = pool_snapshot.static_enabled
+    else:
+        manual_ann = await repository.count_active_manual_ips()
+        passive_ann = await repository.count_passive_announce_ips()
+        prefixes_summarized = 0
 
     bird_file = await asyncio.to_thread(count_routes_in_file, bird.include_path)
+    if pool_snapshot is None and bird_file is not None:
+        prefixes_summarized = bird_file
+
     bird_live: int | None = None
     if bird.birdc_enable:
         bird_live = await query_bird_route_count(bird)
@@ -196,16 +189,16 @@ async def collect_service_status(
         manual_domains=manual_total,
         auto_domains=auto_total,
         index_size=domain_index.size,
-        static_prefixes=len(static),
+        static_prefixes=static_total,
         static_enabled=static_enabled,
-        passive_ips=len(passive_ips),
+        passive_ips=passive_ips,
         domain_lists=len(lists),
         lists_enabled=sum(1 for x in lists if x.enabled),
-        due_resolve=len(due),
+        due_resolve=due_resolve,
         exclude_keywords=len(keywords),
         pool_manual_ips=manual_ann,
         pool_passive_ips=passive_ann,
-        pool_unique_prefixes=len(prefixes_summarized),
+        pool_unique_prefixes=prefixes_summarized,
         bird_file_routes=bird_file,
         bird_live_routes=bird_live,
         dnstap_enabled=dnstap.enabled,

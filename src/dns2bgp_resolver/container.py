@@ -171,7 +171,11 @@ class AddDomainAndResolveHandler:
     async def handle(self, command: AddDomainCommand) -> CommandResult[DomainView]:
         result = await self._add.handle(command)
         if result.ok and result.data is not None:
-            await self._index_service.rebuild()
+            await self._index_service.upsert_rule(
+                result.data.name,
+                mode=result.data.match_mode,
+                policy=result.data.route_policy,  # type: ignore[arg-type]
+            )
             if result.data.match_mode == "suffix":
                 return result
             name = DomainName(result.data.name)
@@ -198,8 +202,8 @@ class RemoveDomainAndExportHandler:
 
     async def handle(self, command: RemoveDomainCommand) -> CommandResult[str]:
         result = await self._remove.handle(command)
-        if result.ok:
-            await self._index_service.rebuild()
+        if result.ok and result.data is not None:
+            await self._index_service.remove_name(result.data)
             await self._pipeline.export_after_mutation(allow_empty=True)
         return result
 
@@ -218,6 +222,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         refresh=settings.refresh,
         export_path=settings.bird.include_path,
         export_min_interval=settings.bird.export_min_interval,
+        dnstap=settings.dnstap,
     )
     domain_index = DomainIndex()
     ipv6_policy = ModeBasedIpv6Policy(

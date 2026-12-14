@@ -55,7 +55,11 @@ class SetRoutePolicyHandler:
         if updated is None:
             return CommandResult.failure("domain not found")
         if self._index_service is not None:
-            await self._index_service.rebuild()
+            await self._index_service.upsert_rule(
+                str(updated.name),
+                mode=updated.match_mode,
+                policy=updated.route_policy,
+            )
         await self._pipeline.export_after_mutation(allow_empty=True)
         label = "direct (исключение)" if updated.route_policy == "direct" else "announce"
         return CommandResult.success(

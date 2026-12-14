@@ -50,6 +50,8 @@ dnstap:
   listen_unix: "./data/dnstap.sock"
   listen_tcp: ""   # e.g. "127.0.0.1:9255"
   socket_mode: 438
+  max_passive_ips: 50000   # 0 = unlimited; evict oldest by last_seen
+  passive_ttl_seconds: 0   # 0 = disabled; e.g. 604800 = 7 days
 
 # IPv6: off | suppress | announce
 # suppress — export DomainIndex for dnsdist AAAA NODATA (IPv4-only route pool).

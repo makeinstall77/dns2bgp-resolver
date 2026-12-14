@@ -35,7 +35,7 @@ class SetSuppressIpv6Handler:
         if updated is None:
             return CommandResult.failure("domain not found")
         if self._index_service is not None:
-            await self._index_service.rebuild()
+            await self._index_service.refresh_ipv6_policy()
         labels = {
             "default": "дефолт",
             "on": "выкл (блокируем)",

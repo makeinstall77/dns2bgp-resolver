@@ -33,6 +33,10 @@ class DomainIndex:
         with self._lock:
             return self._size
 
+    def _recount_unlocked(self) -> int:
+        self._size = len(set(self._exact) | set(self._suffix))
+        return self._size
+
     def rebuild(
         self,
         names: set[str] | frozenset[str] | list[str] | Iterable[tuple] | None = None,
@@ -63,33 +67,79 @@ class DomainIndex:
         with self._lock:
             self._exact = exact
             self._suffix = suffix
-            self._size = len(set(exact) | set(suffix))
-            return self._size
+            return self._recount_unlocked()
+
+    def upsert_rule(
+        self,
+        name: str,
+        mode: str = "suffix",
+        policy: RoutePolicy = "announce",
+    ) -> None:
+        """Insert or update a single rule without rebuilding the whole index."""
+        n = normalize_qname(name)
+        if not n or "." not in n:
+            return
+        with self._lock:
+            other = self._exact if mode != "exact" else self._suffix
+            other.pop(n, None)
+            target = self._exact if mode == "exact" else self._suffix
+            target[n] = "direct" if policy == "direct" else "announce"
+            self._recount_unlocked()
+
+    def remove_name(self, name: str) -> None:
+        """Remove a name from both exact and suffix maps."""
+        n = normalize_qname(name)
+        if not n:
+            return
+        with self._lock:
+            self._exact.pop(n, None)
+            self._suffix.pop(n, None)
+            self._recount_unlocked()
 
     def matches(self, qname: str) -> IndexMatch | None:
-        """Return matched rule; if any match is direct, direct wins."""
+        """Return matched rule; if any match is direct, direct wins.
+
+        Avoids allocating a candidates list and repeated ".".join on the hot path.
+        """
         q = normalize_qname(qname)
         if not q or "." not in q:
             return None
         with self._lock:
             exact = self._exact
             suffix = self._suffix
-        candidates: list[IndexMatch] = []
-        if q in exact:
-            candidates.append(IndexMatch(q, exact[q]))
-        if q in suffix:
-            candidates.append(IndexMatch(q, suffix[q]))
-        parts = q.split(".")
-        for i in range(1, len(parts) - 1):
-            candidate = ".".join(parts[i:])
-            if candidate in suffix:
-                candidates.append(IndexMatch(candidate, suffix[candidate]))
-        if not candidates:
-            return None
-        for match in candidates:
-            if match.route_policy == "direct":
-                return match
-        return candidates[0]
+
+        first: IndexMatch | None = None
+
+        pol = exact.get(q)
+        if pol is not None:
+            if pol == "direct":
+                return IndexMatch(q, pol)
+            first = IndexMatch(q, pol)
+
+        pol = suffix.get(q)
+        if pol is not None:
+            if pol == "direct":
+                return IndexMatch(q, pol)
+            if first is None:
+                first = IndexMatch(q, pol)
+
+        start = 0
+        while True:
+            dot = q.find(".", start)
+            if dot < 0:
+                break
+            start = dot + 1
+            if q.find(".", start) < 0:
+                break
+            candidate = q[start:]
+            pol = suffix.get(candidate)
+            if pol is None:
+                continue
+            if pol == "direct":
+                return IndexMatch(candidate, pol)
+            if first is None:
+                first = IndexMatch(candidate, pol)
+        return first
 
     def contains_exact(self, name: str) -> bool:
         n = normalize_qname(name)

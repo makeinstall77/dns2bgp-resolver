@@ -38,6 +38,8 @@ dnstap:
   enabled: false
   listen_unix: "/var/lib/dns2bgp/dnstap.sock"
   socket_mode: 438
+  max_passive_ips: 50000
+  passive_ttl_seconds: 0
 
 # IPv6: off | suppress | announce — see deploy/dnsdist.example.conf
 ipv6:

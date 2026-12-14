@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import and_, delete, func, literal, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -126,8 +126,12 @@ def _row_to_domain_list(row: DomainListRow) -> DomainList:
     )
 
 
-def _row_to_pending(row: SyncPendingConfirmationRow) -> SyncPendingConfirmation:
-    names = frozenset(json.loads(row.target_names))
+def _row_to_pending(
+    row: SyncPendingConfirmationRow, *, load_names: bool = True
+) -> SyncPendingConfirmation:
+    names: frozenset[str] = frozenset()
+    if load_names:
+        names = frozenset(json.loads(row.target_names))
     return SyncPendingConfirmation(
         token=row.token,
         list_id=row.list_id,
@@ -552,7 +556,18 @@ class SqlAlchemyDomainRepository(DomainRepository):
                 skipped_manual=skipped_manual,
             )
 
+    async def exclude_manual_names(self, names: set[str]) -> set[str]:
+        if not names:
+            return set()
+        async with self._session_factory() as session:
+            manual_result = await session.execute(
+                select(DomainRow.name).where(DomainRow.source == "manual")
+            )
+            manual_names = {row[0] for row in manual_result.fetchall()}
+        return names - manual_names
+
     async def preview_list_sync(self, list_id: int, names: set[str]) -> SyncPreview:
+        """Count-only dry-run; does not materialize target_names."""
         async with self._session_factory() as session:
             manual_result = await session.execute(
                 select(DomainRow.name).where(DomainRow.source == "manual")
@@ -577,7 +592,6 @@ class SqlAlchemyDomainRepository(DomainRepository):
             would_add=would_add,
             would_remove=would_remove,
             skipped_manual=skipped_manual,
-            target_names=frozenset(target),
         )
 
     async def save_sync_pending(
@@ -593,7 +607,8 @@ class SqlAlchemyDomainRepository(DomainRepository):
         created_at: datetime,
         expires_at: datetime,
     ) -> SyncPendingConfirmation:
-        payload = json.dumps(sorted(target_names))
+        # Avoid sorted() copy — order does not matter for later frozenset apply.
+        payload = json.dumps(list(target_names))
         async with self._session_factory() as session:
             existing = await session.execute(
                 select(SyncPendingConfirmationRow).where(
@@ -634,6 +649,16 @@ class SqlAlchemyDomainRepository(DomainRepository):
             )
             row = result.scalar_one_or_none()
             return _row_to_pending(row) if row else None
+
+    async def get_sync_pending_meta(self, list_id: int) -> SyncPendingConfirmation | None:
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(SyncPendingConfirmationRow).where(
+                    SyncPendingConfirmationRow.list_id == list_id
+                )
+            )
+            row = result.scalar_one_or_none()
+            return _row_to_pending(row, load_names=False) if row else None
 
     async def delete_sync_pending(self, token: str) -> bool:
         async with self._session_factory() as session:
@@ -873,24 +898,41 @@ class SqlAlchemyDomainRepository(DomainRepository):
             await session.commit()
             return True
 
-    async def list_due(self, now: datetime) -> list[Domain]:
+    def _due_filter(self, now: datetime):
+        return (
+            DomainRow.enabled.is_(True),
+            DomainRow.source == "manual",
+            (DomainRow.next_resolve_at.is_(None)) | (DomainRow.next_resolve_at <= now),
+        )
+
+    async def list_due(self, now: datetime, *, limit: int | None = None) -> list[Domain]:
         if self.sync_in_progress:
             logger.debug("skipping list_due while auto sync is in progress")
             return []
         async with self._session_factory() as session:
             # Manual exact + suffix: resolve the stored apex (youtube.com for
             # *.youtube.com). Auto domains stay dnstap-only.
-            result = await session.execute(
+            query = (
                 select(DomainRow)
-                .where(DomainRow.enabled.is_(True))
-                .where(DomainRow.source == "manual")
-                .where(
-                    (DomainRow.next_resolve_at.is_(None)) | (DomainRow.next_resolve_at <= now)
-                )
+                .where(*self._due_filter(now))
                 .order_by(DomainRow.next_resolve_at.asc().nullsfirst(), DomainRow.name)
             )
+            if limit is not None:
+                query = query.limit(limit)
+            result = await session.execute(query)
             rows = result.scalars().all()
             return [_row_to_domain(r) for r in rows]
+
+    async def count_due(self, now: datetime) -> int:
+        if self.sync_in_progress:
+            return 0
+        async with self._session_factory() as session:
+            return int(
+                await session.scalar(
+                    select(func.count()).select_from(DomainRow).where(*self._due_filter(now))
+                )
+                or 0
+            )
 
     async def list_index_names(self) -> list[str]:
         async with self._session_factory() as session:
@@ -912,28 +954,41 @@ class SqlAlchemyDomainRepository(DomainRepository):
             ]
 
     async def list_ipv6_suppress_names(self) -> list[str]:
-        from dns2bgp_resolver.domain import (
-            filter_suppress_names_manual_priority,
-            resolve_ipv6_suppress,
-        )
+        from dns2bgp_resolver.domain import filter_suppress_names_manual_priority
 
         manual_default, auto_default = await self.get_suppress_ipv6_defaults()
+        # Only load rows that can affect the suppress export (not all ~100k domains).
+        suppress_clause = or_(
+            DomainRow.suppress_ipv6 == "on",
+            and_(
+                DomainRow.suppress_ipv6 == "default",
+                DomainRow.source == "manual",
+                literal(manual_default),
+            ),
+            and_(
+                DomainRow.suppress_ipv6 == "default",
+                DomainRow.source == "auto",
+                literal(auto_default),
+            ),
+        )
+        allow_clause = and_(
+            DomainRow.source == "manual",
+            or_(
+                DomainRow.suppress_ipv6 == "off",
+                and_(DomainRow.suppress_ipv6 == "default", literal(not manual_default)),
+            ),
+        )
         async with self._session_factory() as session:
-            result = await session.execute(
-                select(DomainRow.name, DomainRow.source, DomainRow.suppress_ipv6).where(
-                    DomainRow.enabled.is_(True)
+            suppress_result = await session.execute(
+                select(DomainRow.name, DomainRow.source).where(
+                    DomainRow.enabled.is_(True), suppress_clause
                 )
             )
-            suppress_pairs: list[tuple[str, str]] = []
-            manual_allow: list[str] = []
-            for name, source, raw_mode in result.all():
-                mode = _normalize_suppress_ipv6(raw_mode)  # type: ignore[arg-type]
-                global_default = manual_default if source == "manual" else auto_default
-                suppress = resolve_ipv6_suppress(mode, global_default=global_default)  # type: ignore[arg-type]
-                if source == "manual" and not suppress:
-                    manual_allow.append(name)
-                if suppress:
-                    suppress_pairs.append((name, source))
+            suppress_pairs = [(name, source) for name, source in suppress_result.all()]
+            allow_result = await session.execute(
+                select(DomainRow.name).where(DomainRow.enabled.is_(True), allow_clause)
+            )
+            manual_allow = list(allow_result.scalars().all())
             return filter_suppress_names_manual_priority(
                 suppress_names=suppress_pairs,
                 manual_allow_names=manual_allow,
@@ -1124,6 +1179,57 @@ class SqlAlchemyDomainRepository(DomainRepository):
             result = await session.execute(select(PassiveHitRow.ip))
             return list(result.scalars().all())
 
+    async def count_passive_ips(self) -> int:
+        async with self._session_factory() as session:
+            return int(
+                await session.scalar(select(func.count()).select_from(PassiveHitRow)) or 0
+            )
+
+    async def count_passive_announce_ips(self) -> int:
+        async with self._session_factory() as session:
+            return int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(PassiveHitRow)
+                    .join(DomainRow, DomainRow.name == PassiveHitRow.matched_name)
+                    .where(
+                        DomainRow.enabled.is_(True),
+                        DomainRow.route_policy != "direct",
+                    )
+                )
+                or 0
+            )
+
+    async def count_active_manual_ips(self) -> int:
+        async with self._session_factory() as session:
+            return int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(AddressRow)
+                    .join(DomainRow, DomainRow.id == AddressRow.domain_id)
+                    .where(
+                        DomainRow.enabled.is_(True),
+                        DomainRow.source == "manual",
+                    )
+                )
+                or 0
+            )
+
+    async def count_static_prefixes(self) -> tuple[int, int]:
+        async with self._session_factory() as session:
+            total = int(
+                await session.scalar(select(func.count()).select_from(StaticPrefixRow)) or 0
+            )
+            enabled = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(StaticPrefixRow)
+                    .where(StaticPrefixRow.enabled.is_(True))
+                )
+                or 0
+            )
+            return total, enabled
+
     async def list_passive_ips_with_policy(self) -> list[tuple[str, str]]:
         """Passive IPs still tied to an enabled domain, with that domain's policy.
 
@@ -1150,6 +1256,41 @@ class SqlAlchemyDomainRepository(DomainRepository):
             )
             await session.commit()
             return int(result.rowcount or 0)
+
+    async def enforce_passive_limits(
+        self,
+        *,
+        max_ips: int = 0,
+        older_than: datetime | None = None,
+    ) -> int:
+        deleted = 0
+        async with self._session_factory() as session:
+            if older_than is not None:
+                result = await session.execute(
+                    delete(PassiveHitRow).where(PassiveHitRow.last_seen < older_than)
+                )
+                deleted += int(result.rowcount or 0)
+            if max_ips > 0:
+                count = int(
+                    await session.scalar(select(func.count()).select_from(PassiveHitRow))
+                    or 0
+                )
+                excess = count - max_ips
+                if excess > 0:
+                    oldest = await session.execute(
+                        select(PassiveHitRow.id)
+                        .order_by(PassiveHitRow.last_seen.asc())
+                        .limit(excess)
+                    )
+                    ids = list(oldest.scalars().all())
+                    if ids:
+                        result = await session.execute(
+                            delete(PassiveHitRow).where(PassiveHitRow.id.in_(ids))
+                        )
+                        deleted += int(result.rowcount or 0)
+            if deleted:
+                await session.commit()
+            return deleted
 
     async def list_passive_hits(self, *, limit: int = 100) -> list[PassiveHit]:
         async with self._session_factory() as session:

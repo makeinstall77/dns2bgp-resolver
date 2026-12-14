@@ -73,6 +73,31 @@ def test_domain_index_exact_vs_suffix():
     assert idx.matches("suffix.com").name == "suffix.com"
 
 
+def test_domain_index_upsert_and_remove():
+    idx = DomainIndex()
+    idx.upsert_rule("foo.com", mode="suffix", policy="announce")
+    assert idx.matches("a.foo.com").name == "foo.com"
+    idx.upsert_rule("foo.com", mode="exact", policy="direct")
+    assert idx.matches("foo.com").route_policy == "direct"
+    assert idx.matches("a.foo.com") is None
+    idx.remove_name("foo.com")
+    assert idx.matches("foo.com") is None
+    assert idx.size == 0
+
+
+def test_domain_index_direct_wins_on_parent():
+    idx = DomainIndex()
+    idx.rebuild(
+        rules=[
+            ("cdn.example.com", "suffix", "announce"),
+            ("example.com", "suffix", "direct"),
+        ]
+    )
+    match = idx.matches("a.cdn.example.com")
+    assert match is not None
+    assert match.route_policy == "direct"
+
+
 def test_prefix_keeps_length():
     p = Prefix.parse("149.154.160.0/20", source="static")
     assert p.cidr == "149.154.160.0/20"
@@ -94,6 +119,51 @@ async def test_list_due_includes_manual_suffix(repo):
     due = await repo.list_due(datetime(2026, 1, 1, tzinfo=timezone.utc))
     names = {str(d.name) for d in due}
     assert "suffix.com" in names
+
+
+@pytest.mark.asyncio
+async def test_list_due_respects_limit(repo):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for i in range(5):
+        await repo.add(Domain.create(f"due{i}.com", source="manual"))
+    due = await repo.list_due(now, limit=2)
+    assert len(due) == 2
+    assert await repo.count_due(now) == 5
+
+
+@pytest.mark.asyncio
+async def test_passive_limits_evict_oldest(repo, tmp_path: Path):
+    from dns2bgp_resolver.config import DnstapSettings
+
+    await repo.add(Domain.create("hit.com", source="manual"))
+    for i in range(5):
+        await repo.upsert_passive_hit(
+            f"1.1.1.{i}",
+            "hit.com",
+            seen_at=datetime(2026, 1, 1, i, tzinfo=timezone.utc),
+        )
+    deleted = await repo.enforce_passive_limits(max_ips=3)
+    assert deleted == 2
+    assert set(await repo.list_passive_ips()) == {"1.1.1.2", "1.1.1.3", "1.1.1.4"}
+    assert await repo.count_passive_ips() == 3
+
+    bird_path = tmp_path / "routes.bird"
+    pipe = ResolvePipeline(
+        repository=repo,
+        resolver=FakeDns(),
+        exporter=StaticFileBirdExporter(
+            BirdSettings(include_path=str(bird_path), birdc_enable=False)
+        ),
+        clock=FixedClock(datetime(2026, 1, 2, tzinfo=timezone.utc)),
+        refresh=RefreshSettings(),
+        export_path=str(bird_path),
+        export_min_interval=0,
+        dnstap=DnstapSettings(max_passive_ips=3, passive_ttl_seconds=0),
+    )
+    assert await pipe.record_passive_hit("9.9.9.9", "hit.com") is True
+    ips = set(await repo.list_passive_ips())
+    assert len(ips) == 3
+    assert "9.9.9.9" in ips
 
 
 @pytest.mark.asyncio

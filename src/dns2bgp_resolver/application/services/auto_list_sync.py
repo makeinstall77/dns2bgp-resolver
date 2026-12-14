@@ -80,6 +80,23 @@ def to_bare_domain_names(labels: set[str]) -> set[str]:
     return bare
 
 
+def parse_bare_domain_lines(text: str) -> tuple[set[str], int]:
+    """Single-pass parse to bare domain names (auto-list sync path)."""
+    names: set[str] = set()
+    skipped = 0
+    for line in text.splitlines():
+        raw = line.strip()
+        if not raw or raw.startswith("#"):
+            continue
+        try:
+            name, _mode = parse_domain_input(raw)
+            names.add(str(name))
+        except ValueError:
+            skipped += 1
+            logger.debug("skipped invalid domain line: %r", raw)
+    return names, skipped
+
+
 def apply_keyword_filter(names: set[str], keywords: list[str]) -> set[str]:
     if not keywords:
         return names
@@ -149,8 +166,7 @@ class DomainListSyncService:
                 return set()
             text = domain_list.file_content
 
-        labels, skipped_invalid = parse_domain_lines(text)
-        names = to_bare_domain_names(labels)
+        names, skipped_invalid = parse_bare_domain_lines(text)
         logger.info(
             "list %s: parsed %d domain(s), skipped %d invalid",
             domain_list.name,
@@ -201,7 +217,7 @@ class DomainListSyncService:
         if not force and self._needs_confirmation(
             preview.current_count, preview.would_remove, preview.target_count
         ):
-            existing = await self._repository.get_sync_pending_by_list(list_id)
+            existing = await self._repository.get_sync_pending_meta(list_id)
             if existing is not None and existing.expires_at > self._clock.now():
                 logger.info(
                     "list %s: dangerous sync already pending (token=%s)",
@@ -223,11 +239,12 @@ class DomainListSyncService:
 
             now = self._clock.now()
             token = secrets.token_urlsafe(16)
+            target = await self._repository.exclude_manual_names(filtered)
             pending = await self._repository.save_sync_pending(
                 token=token,
                 list_id=list_id,
                 list_name=domain_list.name,
-                target_names=set(preview.target_names),
+                target_names=target,
                 would_add=preview.would_add,
                 would_remove=preview.would_remove,
                 current_count=preview.current_count,
