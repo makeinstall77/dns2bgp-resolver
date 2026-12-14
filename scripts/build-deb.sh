@@ -80,10 +80,17 @@ mkdir -p \
     "${STAGING}/usr/share/doc/${PKG_NAME}" \
     "${STAGING}/DEBIAN"
 
-"$PYTHON" -m venv "${STAGING}/opt/dns2bgp/.venv"
+# --copies: embed a real python binary so a Docker/cross-host build does not
+# leave .venv/bin/python3 → /usr/local/bin/python3 (missing on the target).
+"$PYTHON" -m venv --copies "${STAGING}/opt/dns2bgp/.venv"
 "${STAGING}/opt/dns2bgp/.venv/bin/pip" install -q --upgrade pip
 "${STAGING}/opt/dns2bgp/.venv/bin/pip" install -q "${WHEEL}[postgres]"
-sed -i '1s|.*|#!/opt/dns2bgp/.venv/bin/python3|' "${STAGING}/opt/dns2bgp/.venv/bin/dns2bgp"
+# Normalize entrypoint shebangs to the packaged interpreter path.
+for bin in "${STAGING}/opt/dns2bgp/.venv/bin/"*; do
+    if [[ -f "$bin" && -x "$bin" ]] && head -1 "$bin" | grep -q '^#!.*python'; then
+        sed -i '1s|.*|#!/opt/dns2bgp/.venv/bin/python3|' "$bin"
+    fi
+done
 
 install -m 0644 "${ROOT}/deploy/config.yaml" "${STAGING}/etc/dns2bgp/config.yaml"
 install -m 0644 "${ROOT}/deploy/dns2bgp.service" "${STAGING}/lib/systemd/system/dns2bgp.service"
